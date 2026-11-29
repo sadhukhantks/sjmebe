@@ -47,6 +47,7 @@ from src.juteSQC.query import (
     get_breaker_card_swt_table_count_query,
     get_breaker_card_swt_table_query,
     get_card_section_batches_query,
+    get_card_section_machines_query,
     get_spreader_roll_wt_spells_query,
     soft_delete_breaker_card_swt_query,
 )
@@ -58,7 +59,8 @@ router = APIRouter()
 
 # Constants
 SAMPLE_SIZE = 4
-DEFAULT_STD_MR_PCT = 16.0
+# Register (R-08-05/06/07) regains every cut to STD MR 20% — same as the sliver weight report.
+DEFAULT_STD_MR_PCT = 20.0
 DEFAULT_CARD_SIDE = "COARSE"
 NOT_FOUND_MSG = "Breaker card SWT reading not found"
 
@@ -78,6 +80,7 @@ class BreakerCardSwtRow(BaseModel):
     spell_id: Optional[int] = None
     batch_plan_id: Optional[int] = None
     item_id: Optional[int] = None
+    quality: Optional[str] = Field(default=None, max_length=100)
     card_side: Optional[str] = None
     weights: List[float] = Field(default_factory=list)
     mr_pcts: List[float] = Field(default_factory=list)
@@ -186,14 +189,15 @@ def compute_grand_averages(rows: List[dict]) -> List[dict]:
     """
     groups: "OrderedDict[int, dict]" = OrderedDict()
     for r in rows:
+        # Batch is no longer captured on the form: rows without one pool into a single
+        # day-level group (key 0, "All machines"); legacy batch rows keep their own group.
         batch_plan_id = r.get("batch_plan_id")
-        if batch_plan_id is None:
-            continue
+        key = int(batch_plan_id) if batch_plan_id is not None else 0
         g = groups.setdefault(
-            int(batch_plan_id),
+            key,
             {
-                "batch_plan_id": int(batch_plan_id),
-                "batch_plan_name": r.get("batch_plan_name"),
+                "batch_plan_id": key,
+                "batch_plan_name": r.get("batch_plan_name") if key else "All machines",
                 "row_count": 0,
                 "std_cv_high": None,
                 "_obs": [],
@@ -352,10 +356,17 @@ def _fetch_spells(db: Session, branch_id: Optional[int]) -> list:
 def _fetch_machines(db: Session, co_id: int, branch_id: Optional[int]) -> list:
     """Breaker-card machines (machine_type resolved by name at runtime)."""
     machines = []
-    for r in db.execute(
+    result = db.execute(
         get_breaker_card_machines_query(),
         {"breaker_type": BREAKER_CARD_MACHINE_TYPE_NAME, "branch_id": branch_id},
-    ).fetchall():
+    ).fetchall()
+    if not result:
+        # No machine typed as a breaker card in this tenant's master — offer the branch's
+        # whole machine pool (same fallback as card sliver) so the picker is never empty.
+        result = db.execute(
+            get_card_section_machines_query(), {"branch_id": branch_id}
+        ).fetchall()
+    for r in result:
         m = dict(r._mapping)
         machines.append(
             {
@@ -408,6 +419,7 @@ def _by_date_row_out(r) -> dict:
         "item_id": m.get("item_id"),
         "jute_quality": m.get("jute_quality"),
         "item_code": m.get("item_code"),
+        "quality": m.get("quality"),
         "batch_plan_id": m.get("batch_plan_id"),
         "batch_plan_name": m.get("batch_plan_name"),
         "card_side": m.get("card_side"),
@@ -519,10 +531,16 @@ async def create_breaker_card_swt(
                     status_code=400,
                     detail=f"Row {idx + 1}: all MR% readings must be non-negative",
                 )
-            if row.batch_plan_id is None:
+            if row.mc_id is None:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Row {idx + 1}: a batch must be selected",
+                    detail=f"Row {idx + 1}: a machine must be selected",
+                )
+            quality = (row.quality or "").strip() or None
+            if quality is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Row {idx + 1}: quality is required",
                 )
 
             # Quality is linked via batch (a mix of qualities) -> no single (item_id, BREAKER)
@@ -540,6 +558,7 @@ async def create_breaker_card_swt(
                     spell_id=int(row.spell_id) if row.spell_id is not None else None,
                     batch_plan_id=int(row.batch_plan_id) if row.batch_plan_id is not None else None,
                     item_id=int(row.item_id) if row.item_id is not None else None,
+                    quality=quality,
                     card_side=row.card_side if row.card_side else DEFAULT_CARD_SIDE,
                     weights=json.dumps([float(w) for w in row.weights]),
                     mr_pcts=json.dumps([float(m) for m in row.mr_pcts]),

@@ -400,6 +400,7 @@ def get_spreader_sliver_wt_table_query(search: str = None):
                 sw.category LIKE :search
                 OR im.item_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR sw.quality LIKE :search
             )
         """
 
@@ -407,6 +408,7 @@ def get_spreader_sliver_wt_table_query(search: str = None):
         SELECT
             sw.spreader_sliver_wt_id,
             sw.co_id,
+            sw.quality,
             sw.branch_id,
             sw.entry_date,
             sw.spell_id,
@@ -450,6 +452,7 @@ def get_spreader_sliver_wt_table_count_query(search: str = None):
                 sw.category LIKE :search
                 OR im.item_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR sw.quality LIKE :search
             )
         """
 
@@ -470,6 +473,7 @@ def get_spreader_sliver_wt_by_id_query():
         SELECT
             sw.spreader_sliver_wt_id,
             sw.co_id,
+            sw.quality,
             sw.branch_id,
             sw.entry_date,
             sw.spell_id,
@@ -515,6 +519,7 @@ def get_spreader_sliver_wt_by_date_query():
         SELECT
             sw.spreader_sliver_wt_id,
             sw.co_id,
+            sw.quality,
             sw.branch_id,
             sw.entry_date,
             sw.spell_id,
@@ -612,7 +617,10 @@ def get_breaker_card_machines_query():
         INNER JOIN dept_mst d ON d.dept_id = m.dept_id
         WHERE m.active = 1
           AND mt.active = 1
-          AND mt.machine_type_name = :breaker_type
+          AND (
+                LOWER(TRIM(mt.machine_type_name)) = LOWER(:breaker_type)
+                OR LOWER(mt.machine_type_name) LIKE '%breaker%card%'
+          )
           AND (:branch_id IS NULL OR d.branch_id = :branch_id)
         ORDER BY m.machine_name
         """
@@ -667,6 +675,7 @@ def get_breaker_card_swt_table_query(search: str = None):
         search_filter = """
             AND (
                 im.item_name LIKE :search
+                OR bc.quality LIKE :search
                 OR bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
                 OR m.mech_code LIKE :search
@@ -689,6 +698,7 @@ def get_breaker_card_swt_table_query(search: str = None):
             im.item_code,
             bc.batch_plan_id,
             bp.plan_name AS batch_plan_name,
+            bc.quality,
             bc.card_side,
             bc.std_mr_pct,
             bc.std_cv_low,
@@ -723,6 +733,7 @@ def get_breaker_card_swt_table_count_query(search: str = None):
         search_filter = """
             AND (
                 im.item_name LIKE :search
+                OR bc.quality LIKE :search
                 OR bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
                 OR m.mech_code LIKE :search
@@ -761,6 +772,7 @@ def get_breaker_card_swt_by_id_query():
             im.item_code,
             bc.batch_plan_id,
             bp.plan_name AS batch_plan_name,
+            bc.quality,
             bc.card_side,
             bc.weights,
             bc.mr_pcts,
@@ -811,6 +823,7 @@ def get_breaker_card_swt_by_date_query():
             im.item_code,
             bc.batch_plan_id,
             bp.plan_name AS batch_plan_name,
+            bc.quality,
             bc.card_side,
             bc.weights,
             bc.mr_pcts,
@@ -938,6 +951,7 @@ def get_card_sliver_wt_by_date_query():
         SELECT
             cs.card_sliver_wt_id,
             cs.co_id,
+            cs.quality,
             cs.branch_id,
             cs.entry_date,
             cs.section,
@@ -987,6 +1001,7 @@ def get_card_sliver_wt_table_query(search: str = None):
                 im.item_name LIKE :search
                 OR bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR cs.quality LIKE :search
                 OR m.mech_code LIKE :search
                 OR cs.section LIKE :search
             )
@@ -996,6 +1011,7 @@ def get_card_sliver_wt_table_query(search: str = None):
         SELECT
             cs.card_sliver_wt_id,
             cs.co_id,
+            cs.quality,
             cs.branch_id,
             cs.entry_date,
             cs.section,
@@ -1044,6 +1060,7 @@ def get_card_sliver_wt_table_count_query(search: str = None):
                 im.item_name LIKE :search
                 OR bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR cs.quality LIKE :search
                 OR m.mech_code LIKE :search
                 OR cs.section LIKE :search
             )
@@ -1069,6 +1086,7 @@ def get_card_sliver_wt_by_id_query():
         SELECT
             cs.card_sliver_wt_id,
             cs.co_id,
+            cs.quality,
             cs.branch_id,
             cs.entry_date,
             cs.section,
@@ -1153,6 +1171,7 @@ def get_fin_draw_sliver_wt_by_date_query():
         SELECT
             fd.fin_draw_sliver_wt_id,
             fd.co_id,
+            fd.quality,
             fd.branch_id,
             fd.entry_date,
             fd.section,
@@ -1198,6 +1217,7 @@ def get_fin_draw_sliver_wt_table_query(search: str = None):
             AND (
                 bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR fd.quality LIKE :search
                 OR m.mech_code LIKE :search
                 OR fd.section LIKE :search
             )
@@ -1207,6 +1227,7 @@ def get_fin_draw_sliver_wt_table_query(search: str = None):
         SELECT
             fd.fin_draw_sliver_wt_id,
             fd.co_id,
+            fd.quality,
             fd.branch_id,
             fd.entry_date,
             fd.section,
@@ -1250,6 +1271,7 @@ def get_fin_draw_sliver_wt_table_count_query(search: str = None):
             AND (
                 bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR fd.quality LIKE :search
                 OR m.mech_code LIKE :search
                 OR fd.section LIKE :search
             )
@@ -1274,6 +1296,7 @@ def get_fin_draw_sliver_wt_by_id_query():
         SELECT
             fd.fin_draw_sliver_wt_id,
             fd.co_id,
+            fd.quality,
             fd.branch_id,
             fd.entry_date,
             fd.section,
@@ -1354,6 +1377,7 @@ def get_draw_sliver_wt_by_date_query():
         SELECT
             dw.draw_sliver_wt_id,
             dw.co_id,
+            dw.quality,
             dw.branch_id,
             dw.entry_date,
             dw.section,
@@ -1399,6 +1423,7 @@ def get_draw_sliver_wt_table_query(search: str = None):
             AND (
                 bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR dw.quality LIKE :search
                 OR m.mech_code LIKE :search
                 OR dw.section LIKE :search
             )
@@ -1408,6 +1433,7 @@ def get_draw_sliver_wt_table_query(search: str = None):
         SELECT
             dw.draw_sliver_wt_id,
             dw.co_id,
+            dw.quality,
             dw.branch_id,
             dw.entry_date,
             dw.section,
@@ -1452,6 +1478,7 @@ def get_draw_sliver_wt_table_count_query(search: str = None):
             AND (
                 bp.plan_name LIKE :search
                 OR m.machine_name LIKE :search
+                OR dw.quality LIKE :search
                 OR m.mech_code LIKE :search
                 OR dw.section LIKE :search
             )
@@ -1476,6 +1503,7 @@ def get_draw_sliver_wt_by_id_query():
         SELECT
             dw.draw_sliver_wt_id,
             dw.co_id,
+            dw.quality,
             dw.branch_id,
             dw.entry_date,
             dw.section,
@@ -1994,6 +2022,7 @@ def get_width_picks_table_query(search: str = None):
             im.item_name,
             wp.std_width_cm,
             wp.std_picks,
+            wp.cloth_type,
             wp.inspector_name,
             wp.updated_date_time,
             (SELECT COUNT(*) FROM jute_sqc_width_picks_dtl d
@@ -2049,7 +2078,9 @@ def get_width_picks_by_date_query():
             im.item_name,
             wp.std_width_cm,
             wp.std_picks,
-            wp.inspector_name
+            wp.cloth_type,
+            wp.inspector_name,
+            wp.remarks
         FROM jute_sqc_width_picks wp
         LEFT JOIN item_mst im ON im.item_id = wp.item_id
         WHERE wp.co_id = :co_id
@@ -2082,9 +2113,11 @@ def get_width_picks_dtl_query():
             d.width_picks_dtl_id,
             d.width_picks_id,
             d.loom_id,
+            d.loom_no,
             m.machine_name AS loom_name,
             m.mech_code,
             d.width_cm,
+            d.recheck_width_cm,
             d.picks_dm
         FROM jute_sqc_width_picks_dtl d
         LEFT JOIN machine_mst m ON m.machine_id = d.loom_id

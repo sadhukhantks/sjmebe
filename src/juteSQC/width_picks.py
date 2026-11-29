@@ -2,7 +2,9 @@
 
 On-loom dimensional QC of woven cloth. ONE save = ONE (entry_date, cloth-quality) group =
 a header (entry_date, cloth quality, std_width_cm, std_picks snapshotted, optional
-inspector_name) + N loom reading rows (loom machine, width_cm required, picks_dm optional).
+inspector_name, cloth_type, remarks) + N loom reading rows matching the paper register:
+loom (machine_id OR free-typed loom_no), width_cm (NULL = loom stopped), optional
+recheck_width_cm (re-reading beside a circled value), picks_dm optional.
 Header+detail tables (NOT JSON arrays). picks_dm is OPTIONAL per row (only a sampled subset
 of looms is pick-checked); width_cm is required per row.
 
@@ -24,6 +26,7 @@ machine_id; dev3 has duplicate loom rows). Portal persona: get_tenant_db +
 get_current_user_with_refresh, {"data": ...} responses.
 """
 
+from datetime import datetime
 from statistics import mean, stdev
 from typing import List, Optional
 import logging
@@ -97,8 +100,12 @@ def _picks_summary(picks):
 
 
 class WidthPicksRow(BaseModel):
-    loom_id: int
-    width_cm: float
+    # Either a loom machine (loom_id) or a free-typed register loom number (loom_no).
+    loom_id: Optional[int] = None
+    loom_no: Optional[str] = None
+    # None = loom stopped ("—" on the register).
+    width_cm: Optional[float] = None
+    recheck_width_cm: Optional[float] = None
     picks_dm: Optional[float] = None
 
 
@@ -108,14 +115,99 @@ class WidthPicksCreateRequest(BaseModel):
     entry_date: str
     item_id: int
     std_width_cm: float
-    std_picks: float
+    std_picks: Optional[float] = None
+    cloth_type: Optional[str] = None
     inspector_name: Optional[str] = None
+    remarks: Optional[str] = None
     rows: List[WidthPicksRow]
+
+
+class WidthPicksUpdateRequest(WidthPicksCreateRequest):
+    width_picks_id: int
 
 
 class WidthPicksDeleteRequest(BaseModel):
     width_picks_id: int
     co_id: int
+
+
+def _validate_width_picks(body: "WidthPicksCreateRequest") -> None:
+    """Shared create/update validation (raises 400). Normalises loom_no in place."""
+    if not body.rows:
+        raise HTTPException(status_code=400, detail="At least one loom reading row is required")
+
+    if body.std_width_cm <= 0:
+        raise HTTPException(status_code=400, detail="std_width_cm must be greater than 0")
+
+    if body.std_picks is not None and body.std_picks <= 0:
+        raise HTTPException(status_code=400, detail="std_picks must be greater than 0 when present")
+
+    seen_looms = set()
+    for idx, r in enumerate(body.rows, start=1):
+        r.loom_no = (r.loom_no or "").strip() or None
+        if r.loom_id is None and r.loom_no is None:
+            raise HTTPException(status_code=400, detail=f"Row {idx}: loom is required")
+        key = r.loom_id if r.loom_id is not None else r.loom_no.upper()
+        if key in seen_looms:
+            raise HTTPException(
+                status_code=400, detail=f"Row {idx}: loom {r.loom_no or r.loom_id} is entered twice"
+            )
+        seen_looms.add(key)
+        if r.width_cm is not None and r.width_cm <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Row {idx}: width_cm must be greater than 0 when present",
+            )
+        if r.recheck_width_cm is not None and (r.width_cm is None or r.recheck_width_cm <= 0):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Row {idx}: re-check width needs a first reading and must be greater than 0",
+            )
+        if r.picks_dm is not None and r.picks_dm <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Row {idx}: picks_dm must be greater than 0 when present",
+            )
+
+    if all(r.width_cm is None for r in body.rows):
+        raise HTTPException(status_code=400, detail="Enter at least one loom width")
+
+
+def _check_duplicate_sheet(db: Session, body, exclude_id: Optional[int] = None) -> None:
+    """One sheet per (company, branch, date, cloth quality): raise 409 if another exists."""
+    q = db.query(JuteSqcWidthPicks.width_picks_id).filter(
+        JuteSqcWidthPicks.co_id == body.co_id,
+        JuteSqcWidthPicks.entry_date == body.entry_date,
+        JuteSqcWidthPicks.item_id == body.item_id,
+        JuteSqcWidthPicks.active == 1,
+    )
+    if body.branch_id is not None:
+        q = q.filter(JuteSqcWidthPicks.branch_id == body.branch_id)
+    if exclude_id is not None:
+        q = q.filter(JuteSqcWidthPicks.width_picks_id != exclude_id)
+    existing = q.first()
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Sheet #{existing.width_picks_id} already exists for this cloth quality on this date. "
+                "Edit that sheet instead."
+            ),
+        )
+
+
+def _add_dtl_rows(db: Session, width_picks_id: int, rows) -> None:
+    for r in rows:
+        db.add(
+            JuteSqcWidthPicksDtl(
+                width_picks_id=width_picks_id,
+                loom_id=r.loom_id,
+                loom_no=r.loom_no,
+                width_cm=r.width_cm,
+                recheck_width_cm=r.recheck_width_cm,
+                picks_dm=r.picks_dm,
+            )
+        )
 
 
 # =============================================================================
@@ -188,26 +280,8 @@ async def create_width_picks(
 ):
     """Save ONE (date, cloth-quality) group: header (std snapshot) + N loom reading rows."""
     try:
-        if not body.rows:
-            raise HTTPException(status_code=400, detail="At least one loom reading row is required")
-
-        if body.std_width_cm <= 0:
-            raise HTTPException(status_code=400, detail="std_width_cm must be greater than 0")
-
-        if body.std_picks <= 0:
-            raise HTTPException(status_code=400, detail="std_picks must be greater than 0")
-
-        for idx, r in enumerate(body.rows, start=1):
-            if r.width_cm is None or r.width_cm <= 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Row {idx}: width_cm must be present and greater than 0",
-                )
-            if r.picks_dm is not None and r.picks_dm <= 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Row {idx}: picks_dm must be greater than 0 when present",
-                )
+        _validate_width_picks(body)
+        _check_duplicate_sheet(db, body)
 
         header = JuteSqcWidthPicks(
             co_id=body.co_id,
@@ -216,21 +290,15 @@ async def create_width_picks(
             item_id=body.item_id,
             std_width_cm=body.std_width_cm,
             std_picks=body.std_picks,
+            cloth_type=(body.cloth_type or "").strip() or None,
             inspector_name=body.inspector_name,
+            remarks=(body.remarks or "").strip() or None,
             updated_by=token_data.get("user_id"),
         )
         db.add(header)
         db.flush()  # populate width_picks_id for the detail rows
 
-        for r in body.rows:
-            db.add(
-                JuteSqcWidthPicksDtl(
-                    width_picks_id=header.width_picks_id,
-                    loom_id=r.loom_id,
-                    width_cm=r.width_cm,
-                    picks_dm=r.picks_dm,
-                )
-            )
+        _add_dtl_rows(db, header.width_picks_id, body.rows)
 
         db.commit()
         db.refresh(header)
@@ -246,6 +314,60 @@ async def create_width_picks(
     except Exception as e:
         db.rollback()
         logger.exception("Error creating width/picks QC log")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/update_width_picks")
+async def update_width_picks(
+    body: WidthPicksUpdateRequest,
+    db: Session = Depends(get_tenant_db),
+    token_data: dict = Depends(get_current_user_with_refresh),
+):
+    """Edit ONE saved sheet: overwrite the header fields and replace all loom rows."""
+    try:
+        _validate_width_picks(body)
+
+        header = (
+            db.query(JuteSqcWidthPicks)
+            .filter(
+                JuteSqcWidthPicks.width_picks_id == body.width_picks_id,
+                JuteSqcWidthPicks.co_id == body.co_id,
+                JuteSqcWidthPicks.active == 1,
+            )
+            .first()
+        )
+        if not header:
+            raise HTTPException(status_code=404, detail="Width check sheet not found")
+        _check_duplicate_sheet(db, body, exclude_id=header.width_picks_id)
+
+        header.branch_id = body.branch_id
+        header.entry_date = body.entry_date
+        header.item_id = body.item_id
+        header.std_width_cm = body.std_width_cm
+        header.std_picks = body.std_picks
+        header.cloth_type = (body.cloth_type or "").strip() or None
+        header.inspector_name = body.inspector_name
+        header.remarks = (body.remarks or "").strip() or None
+        header.updated_by = token_data.get("user_id")
+        header.updated_date_time = datetime.now()
+
+        db.query(JuteSqcWidthPicksDtl).filter(
+            JuteSqcWidthPicksDtl.width_picks_id == header.width_picks_id
+        ).delete(synchronize_session=False)
+        _add_dtl_rows(db, header.width_picks_id, body.rows)
+
+        db.commit()
+        return {
+            "message": "Width check sheet updated successfully",
+            "width_picks_id": header.width_picks_id,
+        }
+
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.exception("Error updating width/picks QC log")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -293,14 +415,20 @@ async def get_width_picks_by_date(
                 rows.append(
                     {
                         "loom_id": dm.get("loom_id"),
+                        "loom_no": dm.get("loom_no"),
                         "loom_name": dm.get("loom_name"),
                         "mech_code": dm.get("mech_code"),
                         "width_cm": _f(dm.get("width_cm")),
+                        "recheck_width_cm": _f(dm.get("recheck_width_cm")),
                         "picks_dm": _f(dm.get("picks_dm")),
                     }
                 )
 
-            width_summary = _width_summary([r["width_cm"] for r in rows], std_width_cm)
+            # Average over the FINAL width per running loom (re-check overrides first reading).
+            width_summary = _width_summary(
+                [r["recheck_width_cm"] if r["recheck_width_cm"] is not None else r["width_cm"] for r in rows],
+                std_width_cm,
+            )
             picks_summary = _picks_summary([r["picks_dm"] for r in rows])
 
             blocks.append(
@@ -313,7 +441,9 @@ async def get_width_picks_by_date(
                     "item_name": hm.get("item_name"),
                     "std_width_cm": std_width_cm,
                     "std_picks": _f(hm.get("std_picks")),
+                    "cloth_type": hm.get("cloth_type"),
                     "inspector_name": hm.get("inspector_name"),
+                    "remarks": hm.get("remarks"),
                     "rows": rows,
                     "width_summary": width_summary,
                     "picks_summary": picks_summary,

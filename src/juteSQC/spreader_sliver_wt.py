@@ -58,7 +58,8 @@ router = APIRouter()
 # Constants
 MIN_READINGS = 1
 MAX_READINGS = 12
-DEFAULT_STD_MR_PCT = 16.0
+# The register (R-08-03) regains spreader sliver to STD MR 20% (99.0 @ 40% -> 84.86).
+DEFAULT_STD_MR_PCT = 20.0
 DEFAULT_SAMPLE_LENGTH_YDS = 5.0
 DEFAULT_WEIGHT_BASIS = "LB/100YDS"
 NOT_FOUND_MSG = "Spreader sliver weight reading not found"
@@ -77,6 +78,8 @@ class SpreaderSliverWtCreateRequest(BaseModel):
     category: Optional[str] = None
     mc_id: Optional[int] = None
     item_id: Optional[int] = None
+    # Free-text quality as written on the register ("R1 Jute", "22 lbs").
+    quality: Optional[str] = Field(default=None, max_length=100)
     sample_length_yds: Optional[float] = None
     weight_basis: Optional[str] = None
     observed_weights: List[float] = Field(default_factory=list)
@@ -102,14 +105,14 @@ def compute_spreader_sliver_stats(
 
     No weight bands (unlike R-08-04). Formulas (R-08-03 §2; verified worked
     example: 20.32 * 116 / 129 = 18.27):
-        corrected_i = obs_i * (100 + std_mr_pct) / (100 + mr_i)   # std_mr fallback 16
+        corrected_i = obs_i * (100 + std_mr_pct) / (100 + mr_i)   # std_mr fallback 20
         avg_obs   = mean(obs)
-        avg_corr  = mean(corrected)
+        avg_corr  = avg_obs * (100 + std_mr_pct) / (100 + avg_mr)   # avg-then-correct
         avg_mr    = mean(mr)
         stdev     = statistics.stdev(corrected)   # sample n-1 on corrected; guard n<=1 -> 0.0
         cv_pct    = stdev / avg_corr              # ratio on corrected basis; guard avg_corr>0
 
-    std_mr_pct falls back to 16.
+    std_mr_pct falls back to 20.
     """
     std_mr = DEFAULT_STD_MR_PCT if std_mr_pct is None else float(std_mr_pct)
 
@@ -123,8 +126,10 @@ def compute_spreader_sliver_stats(
 
     n = len(obs)
     avg_obs = sum(obs) / n if n else 0.0
-    avg_corr = sum(corrected) / n if n else 0.0
     avg_mr = sum(mr_vals) / n if n else 0.0
+    # Register: the Avg row regains the mean weight at the mean MR (avg-then-correct),
+    # e.g. 89.1 @ 41.25% -> 75.70, same as the breaker / card families.
+    avg_corr = avg_obs * (100.0 + std_mr) / (100.0 + avg_mr) if (100.0 + avg_mr) != 0 else 0.0
 
     stdev = statistics.stdev(corrected) if n > 1 else 0.0
 
@@ -243,7 +248,7 @@ def _fetch_qualities(db: Session, co_id: int) -> list:
 
 
 def _lookup_std_mr_pct(db: Session, item_id: Optional[int]) -> float:
-    """std_mr_pct for a raw-jute quality, falling back to base 16."""
+    """std_mr_pct for a raw-jute quality, falling back to the register base 20."""
     if item_id is None:
         return DEFAULT_STD_MR_PCT
     row = db.execute(
@@ -272,6 +277,7 @@ def _by_date_row_out(r) -> dict:
         "item_id": m.get("item_id"),
         "jute_quality": m.get("jute_quality"),
         "item_code": m.get("item_code"),
+        "quality": m.get("quality"),
         "sample_length_yds": _f(m.get("sample_length_yds")),
         "weight_basis": m.get("weight_basis"),
         "observed_weights": _loads(m.get("observed_weights")),
@@ -370,6 +376,10 @@ async def create_spreader_sliver_wt(
         if any(m < 0 for m in body.mr_pcts):
             raise HTTPException(status_code=400, detail="All MR% readings must be non-negative")
 
+        quality = (body.quality or "").strip() or None
+        if quality is None and body.item_id is None:
+            raise HTTPException(status_code=400, detail="quality is required")
+
         std_mr_pct = _lookup_std_mr_pct(db, body.item_id)
 
         stats = compute_spreader_sliver_stats(
@@ -391,6 +401,7 @@ async def create_spreader_sliver_wt(
             category=body.category,
             mc_id=int(body.mc_id) if body.mc_id is not None else None,
             item_id=int(body.item_id) if body.item_id is not None else None,
+            quality=quality,
             sample_length_yds=sample_length,
             weight_basis=weight_basis,
             observed_weights=json.dumps([float(w) for w in body.observed_weights]),

@@ -1132,6 +1132,8 @@ class JuteSqcSpreaderSliverWt(Base):
     category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     mc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     item_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Free-text quality as written on the register — alter_jute_sqc_sliver_add_quality.sql.
+    quality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     sample_length_yds: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), nullable=True)
     weight_basis: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     observed_weights: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -1221,8 +1223,8 @@ class JuteSqcBreakerCardSwt(Base):
     json.dumps/json.loads) + persisted calc_* columns. Insert-only + compute-on-read.
     Each row = one (machine, spell, quality) reading-set with EXACTLY 4 cut weights +
     4 MR%. std_mr_pct + std_cv_low/high are snapshotted from jute_draw_quality_std at
-    (item_id, process='BREAKER') save time; std MR falls back to 16. cv_within_band is
-    the computed pass flag (NULL when no band seeded). weights are LB per 5 yds. card_side
+    (item_id, process='BREAKER') save time; std MR falls back to 20. cv_within_band is
+    the computed pass flag (NULL when no band seeded). weights are lbs per 100 yds (entered as gm per 5 yds x 0.044). card_side
     defaults 'COARSE' for the future fine-side variant. The per-quality GRAND AVERAGE is
     recomputed at read from these rows — NOT stored. Lockstep with
     create_jute_sqc_breaker_card_swt.sql.
@@ -1237,6 +1239,9 @@ class JuteSqcBreakerCardSwt(Base):
     mc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     spell_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     item_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Free-text quality as written on the register ("22 lbs", "Mesta") — see
+    # alter_jute_sqc_breaker_card_swt_add_quality.sql.
+    quality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     batch_plan_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     card_side: Mapped[Optional[str]] = mapped_column(String(10), nullable=True, server_default="COARSE")
     weights: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -1287,6 +1292,8 @@ class JuteSqcCardSliverWt(Base):
     mc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     spell_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     item_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Free-text quality as written on the register — alter_jute_sqc_sliver_add_quality.sql.
+    quality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     batch_plan_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     weights: Mapped[str] = mapped_column(String(500), nullable=False)
     mr_pcts: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -1330,6 +1337,8 @@ class JuteSqcFinDrawSliverWt(Base):
     mc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     spell_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     batch_plan_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    # Free-text quality as written on the register — alter_jute_sqc_sliver_add_quality.sql.
+    quality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     weights: Mapped[str] = mapped_column(String(500), nullable=False)
     mr_pcts: Mapped[str] = mapped_column(String(500), nullable=False)
     dlv_nos: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
@@ -1373,6 +1382,8 @@ class JuteSqcDrawSliverWt(Base):
     mc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     spell_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     batch_plan_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    # Free-text quality as written on the register — alter_jute_sqc_sliver_add_quality.sql.
+    quality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     weights: Mapped[str] = mapped_column(String(500), nullable=False)
     mr_pcts: Mapped[str] = mapped_column(String(500), nullable=False)
     std_mr_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), nullable=True)
@@ -1561,7 +1572,9 @@ class JuteSqcWidthPicks(Base):
     item_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     std_width_cm: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)
     std_picks: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)
+    cloth_type: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     inspector_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    remarks: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     active: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     updated_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     updated_date_time: Mapped[Optional[datetime]] = mapped_column(
@@ -1582,7 +1595,12 @@ class JuteSqcWidthPicksDtl(Base):
     width_picks_dtl_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     width_picks_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     loom_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Free-typed register loom number, used when looms are not in machine_mst.
+    loom_no: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # NULL width = loom stopped ("—" on the register).
     width_cm: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)
+    # Re-check width written beside a circled (below-standard) first reading.
+    recheck_width_cm: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)
     picks_dm: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)
 
 

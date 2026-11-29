@@ -80,6 +80,8 @@ class CardSliverWtRow(BaseModel):
     mc_id: Optional[int] = None
     spell_id: Optional[int] = None
     batch_plan_id: Optional[int] = None
+    # Free-text quality as written on the register ("22 lbs", "Mesta").
+    quality: Optional[str] = Field(default=None, max_length=100)
     item_id: Optional[int] = None
     weights: List[float] = Field(default_factory=list)
     mr_pcts: List[float] = Field(default_factory=list)
@@ -227,18 +229,19 @@ def compute_grand_averages(rows: List[dict]) -> List[dict]:
         OBS  = mean(calc_wt), MR% = mean(calc_mr_pct), CORR = mean(calc_corr_wt)
         CV%  = stdev(ALL pooled corrected cuts) / mean(pooled corrected cuts)
                (pooled, NOT the mean of per-row CVs — re-derived from each row's
-                stored weights/mr/std_mr). Rows with no batch_plan_id are skipped.
+                stored weights/mr/std_mr). Rows with no batch pool into one "All machines" group.
     """
     groups: "OrderedDict[int, dict]" = OrderedDict()
     for r in rows:
+        # Batch is no longer captured on the forms: rows without one pool into a single
+        # day-level group (key 0, "All machines"); legacy batch rows keep their own group.
         batch_plan_id = r.get("batch_plan_id")
-        if batch_plan_id is None:
-            continue
+        key = int(batch_plan_id) if batch_plan_id is not None else 0
         g = groups.setdefault(
-            int(batch_plan_id),
+            key,
             {
-                "batch_plan_id": int(batch_plan_id),
-                "batch_plan_name": r.get("batch_plan_name"),
+                "batch_plan_id": key,
+                "batch_plan_name": r.get("batch_plan_name") if key else "All machines",
                 "row_count": 0,
                 "std_cv_high": None,
                 "_obs": [],
@@ -452,6 +455,7 @@ def _by_date_row_out(r) -> dict:
         "item_code": m.get("item_code"),
         "batch_plan_id": m.get("batch_plan_id"),
         "batch_plan_name": m.get("batch_plan_name"),
+        "quality": m.get("quality"),
         "weights": _loads(m.get("weights")),
         "mr_pcts": _loads(m.get("mr_pcts")),
         "std_mr_pct": _f(m.get("std_mr_pct")),
@@ -569,10 +573,11 @@ async def create_card_sliver_wt(
                     status_code=400,
                     detail=f"Row {idx + 1}: all MR% readings must be non-negative",
                 )
-            if row.batch_plan_id is None:
+            quality = (row.quality or "").strip() or None
+            if quality is None:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Row {idx + 1}: a batch must be selected",
+                    detail=f"Row {idx + 1}: quality is required",
                 )
 
             # Quality is linked via batch (a mix of qualities) -> no single (item_id, section)
@@ -590,6 +595,7 @@ async def create_card_sliver_wt(
                     mc_id=int(row.mc_id) if row.mc_id is not None else None,
                     spell_id=int(row.spell_id) if row.spell_id is not None else None,
                     batch_plan_id=int(row.batch_plan_id) if row.batch_plan_id is not None else None,
+                    quality=quality,
                     item_id=int(row.item_id) if row.item_id is not None else None,
                     weights=json.dumps([float(w) for w in row.weights]),
                     mr_pcts=json.dumps([float(m) for m in row.mr_pcts]),

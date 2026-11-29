@@ -45,19 +45,13 @@ def get_weaving_cloth_items_query():
     Adapted from beaming_query.get_beaming_cloth_items_query (Jute Cloth = 5,
     WEAVING_ITEM_TYPE_IDS). Company scope lives on item_grp_mst.co_id (item_mst has
     no co_id by design).
+
+    Delegates to the beaming query so both pickers share the same hierarchy-aware
+    (type-5 group + descendant sub-groups) logic.
     """
-    return text(
-        """
-        SELECT i.item_id, i.item_code, i.item_name,
-               g.item_grp_id, g.item_grp_name, g.item_type_id
-        FROM item_mst i
-        INNER JOIN item_grp_mst g ON g.item_grp_id = i.item_grp_id
-        WHERE i.active = 1
-          AND g.co_id = :co_id
-          AND g.item_type_id = 5
-        ORDER BY i.item_name
-        """
-    )
+    from src.juteProduction.beaming_query import get_beaming_cloth_items_query
+
+    return get_beaming_cloth_items_query()
 
 
 def get_weaving_yarns_query():

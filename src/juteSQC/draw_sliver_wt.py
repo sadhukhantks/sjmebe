@@ -55,7 +55,7 @@ router = APIRouter()
 
 # Constants
 SAMPLE_SIZE = 4
-DRAW_STD_MR_PCT = 16.0  # drawing-stage std MR default (owner decision; passed explicitly)
+DRAW_STD_MR_PCT = 20.0  # the register regains every sliver test to STD MR 20%
 NOT_FOUND_MSG = "Drawhead/finisher card sliver weight reading not found"
 
 
@@ -73,6 +73,8 @@ class DrawSliverWtRow(BaseModel):
     mc_id: Optional[int] = None
     spell_id: Optional[int] = None
     batch_plan_id: Optional[int] = None
+    # Free-text quality as written on the register ("22 lbs", "Mesta").
+    quality: Optional[str] = Field(default=None, max_length=100)
     weights: List[float] = Field(default_factory=list)
     mr_pcts: List[float] = Field(default_factory=list)
 
@@ -224,6 +226,7 @@ def _by_date_row_out(r) -> dict:
         "mech_code": m.get("mech_code"),
         "batch_plan_id": m.get("batch_plan_id"),
         "batch_plan_name": m.get("batch_plan_name"),
+        "quality": m.get("quality"),
         "weights": _loads(m.get("weights")),
         "mr_pcts": _loads(m.get("mr_pcts")),
         "std_mr_pct": _f(m.get("std_mr_pct")),
@@ -354,10 +357,11 @@ async def create_draw_sliver_wt(
                     status_code=400,
                     detail=f"Row {idx + 1}: all MR% readings must be non-negative",
                 )
-            if row.batch_plan_id is None:
+            quality = (row.quality or "").strip() or None
+            if quality is None:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Row {idx + 1}: a batch must be selected",
+                    detail=f"Row {idx + 1}: quality is required",
                 )
 
             # Quality is linked via batch -> no single (item_id, section) std; std MR fixed at
@@ -376,6 +380,7 @@ async def create_draw_sliver_wt(
                     mc_id=int(row.mc_id) if row.mc_id is not None else None,
                     spell_id=int(row.spell_id) if row.spell_id is not None else None,
                     batch_plan_id=int(row.batch_plan_id) if row.batch_plan_id is not None else None,
+                    quality=quality,
                     weights=json.dumps([float(w) for w in row.weights]),
                     mr_pcts=json.dumps([float(m) for m in row.mr_pcts]),
                     std_mr_pct=stats["std_mr_pct"],

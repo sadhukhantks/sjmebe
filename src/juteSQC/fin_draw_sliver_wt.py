@@ -54,8 +54,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Constants
-SAMPLE_SIZE = 4
-DRAW_STD_MR_PCT = 16.0  # drawing-stage std MR default (owner decision; passed explicitly)
+# Register (F/Drg): 6 cuts of gm/30 yds, converted to lbs per spyndle on the form.
+SAMPLE_SIZE = 6
+DRAW_STD_MR_PCT = 20.0  # the register regains every sliver test to STD MR 20%
 NOT_FOUND_MSG = "Finisher drawing sliver weight reading not found"
 
 
@@ -65,14 +66,16 @@ NOT_FOUND_MSG = "Finisher drawing sliver weight reading not found"
 
 
 class FinDrawSliverWtRow(BaseModel):
-    """One (section, machine, spell, batch) reading-set: EXACTLY 4 cut weights + 4 MR% (+ 4
+    """One (section, machine, spell, batch) reading-set: EXACTLY 6 cut weights + 6 MR% (+ 6
     DLV numbers). Quality is linked via batch_plan_id (jute_batch_plan)."""
 
     section: str
     mc_id: Optional[int] = None
     spell_id: Optional[int] = None
     batch_plan_id: Optional[int] = None
-    dlv_nos: List[Optional[int]] = Field(default_factory=lambda: [None, None, None, None])
+    # Free-text quality as written on the register ("22 lbs", "Mesta").
+    quality: Optional[str] = Field(default=None, max_length=100)
+    dlv_nos: List[Optional[int]] = Field(default_factory=list)
     weights: List[float] = Field(default_factory=list)
     mr_pcts: List[float] = Field(default_factory=list)
 
@@ -223,6 +226,7 @@ def _by_date_row_out(r) -> dict:
         "mech_code": m.get("mech_code"),
         "batch_plan_id": m.get("batch_plan_id"),
         "batch_plan_name": m.get("batch_plan_name"),
+        "quality": m.get("quality"),
         "weights": _loads(m.get("weights")),
         "mr_pcts": _loads(m.get("mr_pcts")),
         "dlv_nos": _loads(m.get("dlv_nos")),
@@ -295,7 +299,7 @@ async def create_fin_draw_sliver_wt(
     token_data: dict = Depends(get_current_user_with_refresh),
 ):
     """Insert MANY rows (the day's grid) in one save; compute + persist each row's calc_* +
-    cv_within_band. Per row: validate section ∈ FIN_DRAW_SECTIONS, EXACTLY 4 (wt, mr) pairs,
+    cv_within_band. Per row: validate section ∈ FIN_DRAW_SECTIONS, EXACTLY 6 (wt, mr) pairs,
     wt>0, mr>=0, a batch is selected; store batch_plan_id + dlv_nos (default 4 nulls if absent);
     compute with std MR fixed at 16 (passed explicitly) and no CV band, and insert. Returns the
     inserted ids."""
@@ -342,10 +346,11 @@ async def create_fin_draw_sliver_wt(
                     status_code=400,
                     detail=f"Row {idx + 1}: all MR% readings must be non-negative",
                 )
-            if row.batch_plan_id is None:
+            quality = (row.quality or "").strip() or None
+            if quality is None:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Row {idx + 1}: a batch must be selected",
+                    detail=f"Row {idx + 1}: quality is required",
                 )
 
             # Quality is linked via batch -> no single (item_id, section) std; std MR fixed at
@@ -354,10 +359,10 @@ async def create_fin_draw_sliver_wt(
                 row.weights, row.mr_pcts, DRAW_STD_MR_PCT, None, None
             )
 
-            # dlv_nos: persist the per-cut delivery numbers (default 4 nulls if absent — never
-            # 400 on missing DLV). Ints or null, normalised to length 4.
+            # dlv_nos: persist the per-cut delivery numbers (nulls if absent — never
+            # 400 on missing DLV). Ints or null, normalised to SAMPLE_SIZE.
             dlv = list(row.dlv_nos) if row.dlv_nos else []
-            dlv = (dlv + [None, None, None, None])[:SAMPLE_SIZE]
+            dlv = (dlv + [None] * SAMPLE_SIZE)[:SAMPLE_SIZE]
 
             records.append(
                 JuteSqcFinDrawSliverWt(
@@ -368,6 +373,7 @@ async def create_fin_draw_sliver_wt(
                     mc_id=int(row.mc_id) if row.mc_id is not None else None,
                     spell_id=int(row.spell_id) if row.spell_id is not None else None,
                     batch_plan_id=int(row.batch_plan_id) if row.batch_plan_id is not None else None,
+                    quality=quality,
                     weights=json.dumps([float(w) for w in row.weights]),
                     mr_pcts=json.dumps([float(m) for m in row.mr_pcts]),
                     dlv_nos=json.dumps([int(d) if d is not None else None for d in dlv]),

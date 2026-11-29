@@ -36,16 +36,31 @@ def get_beaming_cloth_items_query():
     Adapted from query.py:47-60 (get_jute_items_query), swapping the jute/jute-waste
     ``item_type_id IN (2,3)`` predicate for Jute Cloth ``= 5`` (SPEC §0.1, §A.6).
     Company scope lives on item_grp_mst.co_id (item_mst has no co_id by design).
+
+    Item groups are hierarchical (parent_grp_id) and item_type_id is often set only on
+    the top-level group, so cloth items usually sit in sub-groups with a NULL type.
+    The recursive CTE starts from every type-5 group and walks down to all descendant
+    groups (depth-capped to guard against parent cycles).
     """
     return text(
         """
-        SELECT i.item_id, i.item_code, i.item_name,
+        WITH RECURSIVE cloth_grp AS (
+            SELECT g.item_grp_id, 1 AS depth
+            FROM item_grp_mst g
+            WHERE g.co_id = :co_id
+              AND g.item_type_id = 5
+            UNION ALL
+            SELECT c.item_grp_id, p.depth + 1
+            FROM item_grp_mst c
+            INNER JOIN cloth_grp p ON c.parent_grp_id = p.item_grp_id
+            WHERE p.depth < 10
+        )
+        SELECT DISTINCT i.item_id, i.item_code, i.item_name,
                g.item_grp_id, g.item_grp_name, g.item_type_id
         FROM item_mst i
         INNER JOIN item_grp_mst g ON g.item_grp_id = i.item_grp_id
+        INNER JOIN cloth_grp cg ON cg.item_grp_id = g.item_grp_id
         WHERE i.active = 1
-          AND g.co_id = :co_id
-          AND g.item_type_id = 5
         ORDER BY i.item_name
         """
     )
