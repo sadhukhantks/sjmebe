@@ -1,14 +1,14 @@
 """R-08-15A Yarn QR% & CV% Special Purpose QC capture endpoints (jute SQC module).
 
 The special-purpose variant of R-08-15: 2 machines (a 3rd-drawing machine + a spinning
-frame) and a FLAT 12-reading b/s set (no spindle structure). A group = one saved test for
-(date, machine, item_id) carrying EXACTLY 12 readings (cells may be null). yarn-quality
+frame) and a FLAT 20-reading b/s set (no spindle structure). A group = one saved test for
+(date, machine, item_id) carrying EXACTLY 20 readings (cells may be null). yarn-quality
 linked (NOT batch). Save is insert-only (duplicates allowed); a group is soft-deleted as a
 unit. observed_count + mr_pct are OPERATOR-ENTERED on the header (NOT read from R-08-16 —
 this is the special-purpose variant) and stored. Stats are computed SERVER-SIDE at read from
 the stored readings using EXACTLY the R-08-15 _qr_cv_stats formula PLUS qr_at_min.
 
-Clones the R-08-15 QR/CV section in spinning_sqc.py (header + 12 dtl rows via lastrowid;
+Clones the R-08-15 QR/CV section in spinning_sqc.py (header + 20 dtl rows via lastrowid;
 _qr_cv_stats / _qr_cv_groups shape; helpers). The machine picker reuses
 get_card_section_machines_query (all active branch machines, no type filter, branch-scoped);
 the yarn picker reuses the spinning yarn-quality builder. Branch-wise (like the carding
@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-READINGS = 12
+READINGS = 20
 NOT_FOUND_MSG = "Yarn QR-CV special-purpose test not found"
 
 
@@ -57,7 +57,7 @@ NOT_FOUND_MSG = "Yarn QR-CV special-purpose test not found"
 
 
 class QrCv15aRow(BaseModel):
-    """One QR/CV-15A test = drawing machine + spinning frame + yarn item + 12 flat readings
+    """One QR/CV-15A test = drawing machine + spinning frame + yarn item + 20 flat readings
     (cells may be null). observed_count / mr_pct are operator-entered on the header."""
 
     drawing_mc_id: Optional[int] = None
@@ -65,7 +65,7 @@ class QrCv15aRow(BaseModel):
     item_id: int
     observed_count: Optional[float] = Field(default=None, ge=0)
     mr_pct: Optional[float] = Field(default=None, ge=0)
-    readings: List[Optional[float]] = Field(default_factory=list)  # exactly 12
+    readings: List[Optional[float]] = Field(default_factory=list)  # exactly 20
 
 
 class QrCv15aSave(BaseModel):
@@ -280,8 +280,8 @@ async def qr_cv_15a_save(
     token_data: dict = Depends(get_current_user_with_refresh),
 ):
     """Insert-only, multi-test save (mirrors sqc_qr_cv_save). Each entry inserts one header
-    (read lastrowid) then its 12 detail reading rows. Requires branch_id; requires item_id;
-    requires the readings array length == 12 (cells may be null). observed_count / mr_pct are
+    (read lastrowid) then its 20 detail reading rows. Requires branch_id; requires item_id;
+    requires the readings array length == 20 (cells may be null). observed_count / mr_pct are
     operator-entered and snapshotted on the header."""
     try:
         if body.branch_id is None:

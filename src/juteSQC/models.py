@@ -140,7 +140,7 @@ class JuteSqcYarnTpiDtl(Base):
 
 class JuteSqcQrCv15a(Base):
     """R-08-15A Yarn QR% & CV% Special Purpose group header. One saved test (2 machines,
-    flat 12 readings) per (date, machine, item_id); insert-only (duplicates allowed).
+    flat 20 readings) per (date, machine, item_id); insert-only (duplicates allowed).
     observed_count / mr_pct are OPERATOR-ENTERED on the header (the special-purpose
     variant; NOT read from R-08-16). Stats are computed server-side at read using the
     R-08-15 _qr_cv_stats formula — NOT stored."""
@@ -162,7 +162,7 @@ class JuteSqcQrCv15a(Base):
 
 
 class JuteSqcQrCv15aDtl(Base):
-    """One reading for a R-08-15A test (12 flat readings = 12 rows)."""
+    """One reading for a R-08-15A test (20 flat readings = 20 rows)."""
 
     __tablename__ = "jute_sqc_qr_cv_15a_dtl"
 

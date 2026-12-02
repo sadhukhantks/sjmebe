@@ -147,3 +147,6 @@ HUMIDITY_ROUNDS = [
     {"round_no": 2, "label": "Noon"},
     {"round_no": 3, "label": "Evening"},
 ]
+
+# R-08-21 loom width check: looms come from machine_mst of this type (Sacking Loom).
+WIDTH_CHECK_MACHINE_TYPE_ID = 6

@@ -1,6 +1,6 @@
 """Raw SQL builders for R-08-15A Yarn QR% & CV% Special Purpose (jute SQC module).
 
-HEADER + DETAIL (2 machines, flat 12 readings — no spindle structure). Clones the
+HEADER + DETAIL (2 machines, flat 20 readings — no spindle structure). Clones the
 jute_sqc_spinning_qr_cv / _dtl builders in spinning_sqc_query.py: header + detail pair,
 insert-only (duplicates allowed), soft-delete the header only (detail follows the
 active-header join). observed_count / mr_pct are OPERATOR-ENTERED on the header (the

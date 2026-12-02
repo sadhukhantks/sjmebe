@@ -2105,6 +2105,21 @@ def get_width_picks_by_id_query():
     )
 
 
+def get_width_check_looms_query():
+    """Active looms of one machine type (branch via dept), in loom-number order."""
+    return text(
+        """
+        SELECT m.machine_id, m.machine_name, m.mech_code, m.mech_shr_code
+        FROM machine_mst m
+        INNER JOIN dept_mst d ON d.dept_id = m.dept_id
+        WHERE m.active = 1
+          AND m.machine_type_id = :machine_type_id
+          AND (:branch_id IS NULL OR d.branch_id = :branch_id)
+        ORDER BY m.mech_posting_code IS NULL, m.mech_posting_code, m.mech_code
+        """
+    )
+
+
 def get_width_picks_dtl_query():
     """Loom reading rows for one width-and-picks header, labelled with loom name/code."""
     return text(

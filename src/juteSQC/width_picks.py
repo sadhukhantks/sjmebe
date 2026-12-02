@@ -20,9 +20,8 @@ by_date summary (server-computed) per group:
          No CV%, no MR correction.
 
 Quality dropdown = JUTE CLOTH items (item_type_id=5) — the beaming cloth picker is reused
-directly (get_beaming_cloth_items_query). Loom dropdown = WEAVING (Loom) machines — reused
-via get_weaving_entry_machines_query exactly as weaving_sqc.py calls it (de-duped by
-machine_id; dev3 has duplicate loom rows). Portal persona: get_tenant_db +
+directly (get_beaming_cloth_items_query). Looms = active machine_mst rows of
+WIDTH_CHECK_MACHINE_TYPE_ID; the form auto-fills its loom numbers from them. Portal persona: get_tenant_db +
 get_current_user_with_refresh, {"data": ...} responses.
 """
 
@@ -37,18 +36,17 @@ from sqlalchemy.orm import Session
 
 from src.config.db import get_tenant_db
 from src.authorization.utils import get_current_user_with_refresh
-from src.juteSQC.constants import WIDTH_TOL_PCT
+from src.juteSQC.constants import WIDTH_CHECK_MACHINE_TYPE_ID, WIDTH_TOL_PCT
 from src.juteSQC.query import (
     get_width_picks_table_query,
     get_width_picks_table_count_query,
     get_width_picks_by_date_query,
     get_width_picks_by_id_query,
+    get_width_check_looms_query,
     get_width_picks_dtl_query,
     soft_delete_width_picks_query,
 )
-from src.juteProduction.constants import WEAVING_MACHINE_TYPE_NAME
 from src.juteProduction.beaming_query import get_beaming_cloth_items_query
-from src.juteProduction.weaving_query import get_weaving_entry_machines_query
 from src.models.jute import JuteSqcWidthPicks, JuteSqcWidthPicksDtl
 
 logger = logging.getLogger(__name__)
@@ -221,8 +219,8 @@ async def width_picks_create_setup(
     db: Session = Depends(get_tenant_db),
     token_data: dict = Depends(get_current_user_with_refresh),
 ):
-    """Cloth-quality picker (jute cloth items, item_type_id=5) + the WEAVING loom picker
-    (de-duped by machine_id) for the Width and Picks entry form."""
+    """Cloth-quality picker (jute cloth items, item_type_id=5) + the looms
+    (machine_mst) for the Width and Picks entry form."""
     try:
         co_id = request.query_params.get("co_id")
         if not co_id:
@@ -244,24 +242,13 @@ async def width_picks_create_setup(
         ]
 
         loom_rows = db.execute(
-            get_weaving_entry_machines_query(),
-            {"loom_type": WEAVING_MACHINE_TYPE_NAME, "branch_id": int(branch_id) if branch_id else None},
+            get_width_check_looms_query(),
+            {
+                "machine_type_id": WIDTH_CHECK_MACHINE_TYPE_ID,
+                "branch_id": int(branch_id) if branch_id else None,
+            },
         ).fetchall()
-        looms = []
-        seen = set()
-        for r in loom_rows:
-            m = dict(r._mapping)
-            mid = m["machine_id"]
-            if mid in seen:  # dev3 has duplicate loom rows — de-dup by machine_id
-                continue
-            seen.add(mid)
-            looms.append(
-                {
-                    "machine_id": mid,
-                    "machine_name": m.get("machine_name"),
-                    "mech_code": m.get("mech_code"),
-                }
-            )
+        looms = [dict(r._mapping) for r in loom_rows]
 
         return {"data": {"cloth_qualities": cloth_qualities, "looms": looms}}
 
